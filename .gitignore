@@ -1,0 +1,12 @@
+.DS_Store
+*.app/
+*.zip
+*.sealed
+*.log
+*.png
+Source/fix.yaml
+.build/
+DerivedData/
+.env*
+*.p12
+*.key

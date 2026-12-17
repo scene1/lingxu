@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.shilan.mac</string>
+<key>CFBundleDisplayName</key><string>灵序</string>
+<key>CFBundleName</key><string>灵序</string>
+<key>CFBundleExecutable</key><string>ShiLan</string>
+<key>CFBundleVersion</key><string>24</string>
+<key>CFBundleShortVersionString</key><string>3.6</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSUIElement</key><true/>
+<key>NSScreenCaptureUsageDescription</key><string>按需截图，并更新你选择的常驻图标。</string>
+<key>NSAppleEventsUsageDescription</key><string>通过系统事件切换外观、程序坞与菜单栏自动隐藏。</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>用于管理蓝牙和连接已配对耳机。</string></dict></plist>
