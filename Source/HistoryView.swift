@@ -3,6 +3,50 @@ import SwiftUI
 import Carbon
 
 final class HistoryPanel:NSPanel {
+    // Keep keyboard focus in the target until the user enters search.
+    private var passive=false
+    private var shortcuts=[EventHotKeyRef]()
+    private var outside:Any?
+    private var activation:NSObjectProtocol?
+    var onShortcut:((UInt16,Bool)->Void)?
+    func presentWithoutFocus(){
+        passive=true
+        becomesKeyOnlyIfNeeded=true
+        orderFrontRegardless()
+        outside=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown]){[weak self] _ in self?.orderOut(nil)}
+        activation=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main){[weak self] _ in
+            guard let self,let target=self.sizeStore?.target,NSWorkspace.shared.frontmostApplication != target else{return}
+            self.orderOut(nil)
+        }
+        // Only reserve navigation commands for the lifetime of the visible panel.
+        for (code,cmd) in [53,36,76,123,124,125,126,49,44].map({($0,false)})+[36,18,19,35,8,51].map({($0,true)}) {
+            var ref:EventHotKeyRef?
+            let id=EventHotKeyID(signature:0x4C584350,id:UInt32(code+(cmd ? 256:0)))
+            if RegisterEventHotKey(UInt32(code),cmd ? UInt32(cmdKey):0,id,GetApplicationEventTarget(),0,&ref)==noErr,let ref {
+                shortcuts.append(ref)
+            } else if [36,53,123,124,125,126].contains(code) && !cmd {
+                enableKeyboard()
+                return
+            }
+        }
+    }
+    func shortcut(_ id:UInt32){
+        guard isVisible,passive,let target=sizeStore?.target,NSWorkspace.shared.frontmostApplication==target else{orderOut(nil);return}
+        onShortcut?(UInt16(id & 255),id>=256)
+    }
+    private func stopPassive(){
+        passive=false
+        for ref in shortcuts {UnregisterEventHotKey(ref)}
+        shortcuts.removeAll()
+        if let outside {NSEvent.removeMonitor(outside);self.outside=nil}
+        if let activation {NSWorkspace.shared.notificationCenter.removeObserver(activation);self.activation=nil}
+    }
+    func enableKeyboard(){
+        guard passive else{return}
+        stopPassive()
+        becomesKeyOnlyIfNeeded=false
+        makeKeyAndOrderFront(nil)
+    }
     weak var grip:GripView?
     weak var sizeStore:HistoryStore?
     var resize:EdgeDrag?
@@ -49,15 +93,18 @@ final class HistoryPanel:NSPanel {
         super.sendEvent(event)
     }
     override func orderOut(_ sender:Any?) {
+        stopPassive()
+        onShortcut=nil
         super.orderOut(sender)
         if manager.clips.panel === self {
             manager.clips.anchor=nil
+            manager.clips.pasteWindow=nil
             if let monitor=manager.clips.monitor {NSEvent.removeMonitor(monitor);manager.clips.monitor=nil}
             manager.clips.panel=nil
             contentView=nil
         }
     }
-    override var canBecomeKey:Bool {true}
+    override var canBecomeKey:Bool {!passive}
     override var canBecomeMain:Bool {false}
     var closeOnBlur = true
     override func resignKey(){super.resignKey();if closeOnBlur && isVisible {orderOut(nil)}}
@@ -70,7 +117,8 @@ extension Manager {
         if clips.message.hasPrefix("已复制。") {clips.message=""}
         let front=NSWorkspace.shared.frontmostApplication
         clips.target = front == .current ? nil : front
-        clips.anchor = AXIsProcessTrusted() ? clips.target.flatMap{InputAnchor.capture($0.processIdentifier)} : nil
+        clips.anchor = AXIsProcessTrusted() ? clips.target.flatMap{InputAnchor.prepare($0)} : nil
+        clips.pasteWindow = clips.anchor == nil && AXIsProcessTrusted() ? clips.target.flatMap{PasteWindow.capture($0.processIdentifier)} : nil
         clips.poll()
         quick.performClose(nil);drawer.performClose(nil);tools.top?.orderOut(nil)
         guard let screen=NSScreen.screens.first(where:{$0.frame.contains(NSEvent.mouseLocation)}) ?? NSScreen.main else{return}
@@ -89,8 +137,15 @@ extension Manager {
         border.autoresizingMask=[.width,.height]
         host.addSubview(border)
         clips.panel=panel
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(panel)
+        if clips.anchor == nil,let target=clips.target,AXIsProcessTrusted(),NSWorkspace.shared.frontmostApplication==target {
+            clips.anchor=InputAnchor.capture(target.processIdentifier)
+        }
+        if clips.target != nil && clips.anchor == nil && clips.pasteWindow != nil {
+            panel.presentWithoutFocus()
+        } else {
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(panel)
+        }
     }
 }
 extension HistoryStore {
@@ -107,14 +162,22 @@ extension HistoryStore {
         }
         guard AXIsProcessTrusted() else {message="请在系统设置中允许灵序使用辅助功能。";return}
         let expected=NSPasteboard.general.changeCount
-        guard let anchor,anchor.pid==target.processIdentifier else {
+        let anchor=self.anchor
+        let backup=self.pasteWindow
+        let pid=target.processIdentifier
+        guard (anchor?.pid ?? backup?.pid)==pid else {
             if copyOnly(){message="已复制。未识别到原输入框，请先点击文字光标再呼出。"}
             prefs.set("no-field",forKey:"LastInsertion")
             return
         }
+        self.pasteWindow=nil
         self.anchor=nil
         panel?.orderOut(nil)
         Task { @MainActor in
+            func matches()->Bool {
+                if let anchor {return anchor.matches()}
+                return backup?.matches() == true
+            }
             func report(_ reason:String){prefs.set(reason,forKey:"LastInsertion")}
             for attempt in 0..<12 {
                 try? await Task.sleep(nanoseconds:55_000_000)
@@ -123,27 +186,50 @@ extension HistoryStore {
                 if front == nil || front == .current {continue}
                 guard front == target else{report("target-changed");return}
                 if NSEvent.pressedMouseButtons != 0 || !NSEvent.modifierFlags.intersection([.shift,.control,.option,.command]).isEmpty {continue}
-                guard anchor.matches() else{
-                    if attempt==2 {anchor.restore()}
+                guard matches() else{
+                    if attempt==2 {anchor?.restore()}
                     continue
                 }
-                if clip.png == nil && clip.urls.isEmpty {
+                if let anchor,clip.png == nil && clip.urls.isEmpty {
                     switch Insertion.insert(clip.text,field:anchor.field) {
                     case .inserted:report("direct");return
                     case .uncertain:report("unconfirmed");return
                     case .fallback:break
                     }
                 }
-                guard NSWorkspace.shared.frontmostApplication==target,anchor.matches(),copyOnly() else{return}
+                guard NSWorkspace.shared.frontmostApplication==target,matches(),copyOnly() else{return}
                 let written=self.stamp
                 try? await Task.sleep(nanoseconds:65_000_000)
-                guard self.panel==nil, NSPasteboard.general.changeCount==written,NSWorkspace.shared.frontmostApplication==target,anchor.matches() else{report("focus-changed");return}
-                let src=CGEventSource(stateID:.hidSystemState)
-                guard let down=CGEvent(keyboardEventSource:src,virtualKey:CGKeyCode(kVK_ANSI_V),keyDown:true),
-                      let up=CGEvent(keyboardEventSource:src,virtualKey:CGKeyCode(kVK_ANSI_V),keyDown:false) else{return}
-                down.flags = .maskCommand;up.flags = .maskCommand
-                down.postToPid(anchor.pid);up.postToPid(anchor.pid)
-                report("paste-sent")
+                func ready()->Bool {
+                    self.panel==nil && NSPasteboard.general.changeCount==written &&
+                    NSWorkspace.shared.frontmostApplication==target && matches() &&
+                    NSWorkspace.shared.frontmostApplication==target &&
+                    NSEvent.pressedMouseButtons==0 &&
+                    NSEvent.modifierFlags.intersection([.shift,.control,.option,.command]).isEmpty
+                }
+                guard ready() else{report("focus-changed");return}
+                if anchor != nil {
+                    // Keep 3.2's process-targeted path for a verified field.
+                    let src=CGEventSource(stateID:.hidSystemState)
+                    guard let down=CGEvent(keyboardEventSource:src,virtualKey:CGKeyCode(kVK_ANSI_V),keyDown:true),
+                          let up=CGEvent(keyboardEventSource:src,virtualKey:CGKeyCode(kVK_ANSI_V),keyDown:false) else{return}
+                    down.flags = .maskCommand;up.flags = .maskCommand
+                    down.postToPid(pid);up.postToPid(pid)
+                    report("field-paste-requested")
+                    return
+                }
+                if let item=Insertion.pasteMenuItem(pid) {
+                    guard ready() else{report("menu-focus-changed");return}
+                    let result=AXUIElementPerformAction(item,kAXPressAction as CFString)
+                    if result == .success {report("paste-menu-requested");return}
+                    if result == .cannotComplete {report("menu-unconfirmed");return}
+                }
+                let events=Insertion.pasteShortcut()
+                guard events.count==4,ready() else{report("shortcut-cancelled");return}
+                // Route through the active session so the key window and its
+                // first responder receive the full Command-down/up sequence.
+                for event in events {event.post(tap:.cghidEventTap)}
+                report("session-paste-requested")
                 return
             }
             if self.panel == nil && NSPasteboard.general.changeCount==expected && copyOnly(){
@@ -168,29 +254,32 @@ struct HistoryView:View {
     func key(_ event:NSEvent)->NSEvent? {
         guard store.panel?.isKeyWindow == true,event.window == store.panel else{return event}
         let cmd=event.modifierFlags.contains(.command)
-        if event.keyCode==53 {
+        return handleKey(event.keyCode,cmd) ? nil : event
+    }
+    func handleKey(_ code:UInt16,_ cmd:Bool)->Bool {
+        if code==53 {
             if preview {preview=false} else if typing {typing=false} else {store.panel?.orderOut(nil)}
-            return nil
+            return true
         }
-        if event.keyCode==36 || event.keyCode==76 {if let c=selected {store.use(c,paste:!cmd)};return nil}
-        if cmd && (event.keyCode==18 || event.keyCode==19) {
-            if event.keyCode==18 && store.compact {store.resizePreset(false)}
-            store.listMode=event.keyCode==19;preview=false;typing=false;return nil
+        if code==36 || code==76 {if let c=selected {store.use(c,paste:!cmd)};return true}
+        if cmd && (code==18 || code==19) {
+            if code==18 && store.compact {store.resizePreset(false)}
+            store.listMode=code==19;preview=false;typing=false;return true
         }
-        if typing {return event}
-        if event.keyCode==44 {typing=true;return nil}
-        guard let item=selected else{return event}
-        switch event.keyCode {
+        if typing {return false}
+        if code==44 {store.panel?.enableKeyboard();typing=true;return true}
+        guard let item=selected else{return false}
+        switch code {
         case 123,124,125,126:
             let rows=visible
-            if let idx=rows.firstIndex(where:{$0.id==item.id}) {choice=rows[max(0,min(rows.count-1,idx+([123,126].contains(event.keyCode) ? -1:1)))].id}
+            if let idx=rows.firstIndex(where:{$0.id==item.id}) {choice=rows[max(0,min(rows.count-1,idx+([123,126].contains(code) ? -1:1)))].id}
         case 49:preview.toggle()
         case 35 where cmd:store.star(item)
         case 8 where cmd:store.use(item,paste:false)
         case 51 where cmd:store.items.removeAll{$0.id==item.id};store.save()
-        default:return event
+        default:return false
         }
-        return nil
+        return true
     }
     var body:some View {
         VStack(alignment:.leading,spacing:store.compact ? 9:13){
@@ -218,7 +307,7 @@ struct HistoryView:View {
                     Text("列表").tag(true)
                 }.labelsHidden().pickerStyle(.segmented).frame(width:116).help("⌘1 卡片  ·  ⌘2 列表")
                 .onChange(of:store.listMode){preview=false;typing=false}
-                TextField("搜索内容或来源应用   /",text:$query).textFieldStyle(.roundedBorder).frame(width:222).focused($typing)
+                TextField("搜索内容或来源应用   /",text:$query).textFieldStyle(.roundedBorder).frame(width:222).focused($typing).simultaneousGesture(TapGesture().onEnded{store.panel?.enableKeyboard();typing=true})
                 Button{store.recording.toggle()}label:{Image(systemName:store.recording ? "pause.circle":"play.circle")}.help(store.recording ? "暂停记录":"开始记录")
                 Button{manager.clipSettings()}label:{Image(systemName:"gearshape")}
                 Button{store.panel?.orderOut(nil)}label:{Image(systemName:"xmark.circle")}
@@ -275,6 +364,7 @@ struct HistoryView:View {
         .overlay(alignment:.bottomTrailing){Image(systemName:"line.3.horizontal").font(.system(size:12)).rotationEffect(.degrees(-45)).foregroundStyle(.secondary).padding(6).allowsHitTesting(false)}
         .onAppear{
             typing=false
+            store.panel?.onShortcut={code,cmd in _=handleKey(code,cmd)}
             if let m=store.monitor {NSEvent.removeMonitor(m)}
             store.monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown){key($0)}
         }
@@ -301,7 +391,7 @@ struct HistoryView:View {
                 Button{store.panel?.orderOut(nil)}label:{Image(systemName:"xmark.circle")}
             }.buttonStyle(.plain)
             HStack{
-                TextField("搜索内容或来源",text:$query).textFieldStyle(.roundedBorder).focused($typing)
+                TextField("搜索内容或来源",text:$query).textFieldStyle(.roundedBorder).focused($typing).simultaneousGesture(TapGesture().onEnded{store.panel?.enableKeyboard();typing=true})
                 Menu(tab){
                     ForEach(["全部","收藏"]+ClipKind.allCases.map(\.rawValue),id:\.self){name in
                         Button(name){nameSelected(name)}

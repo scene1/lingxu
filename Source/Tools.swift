@@ -318,10 +318,10 @@ extension Manager {
         DispatchQueue.main.asyncAfter(deadline:.now()+0.35){
             let field=InputAnchor.capture(getpid())
             print("local focus",field != nil)
-            self.testHistoryClicks(receiver,editor,field)
+            self.testHistoryClicks(receiver,editor,field,PasteWindow.capture(getpid()))
         }
     }
-    func testHistoryClicks(_ receiver:NSWindow,_ editor:NSTextView,_ field:InputAnchor?,list:Bool=false,narrow:Bool=false){
+    func testHistoryClicks(_ receiver:NSWindow,_ editor:NSTextView,_ field:InputAnchor?,_ windowBeforePanel:PasteWindow?,list:Bool=false,narrow:Bool=false){
         let model=HistoryStore()
         model.demo()
         model.listMode=list
@@ -402,18 +402,19 @@ extension Manager {
                     click(2,560)
                     DispatchQueue.main.asyncAfter(deadline:.now()+NSEvent.doubleClickInterval+0.2){
                         let double=actions.count==1 && actions[0].0==model.items[2].id && actions[0].1
-                        print("narrow",narrow,"list",list,"visible",panel.isVisible,"results",actions.map{ pair in (model.items.firstIndex(where:{c in c.id==pair.0}) ?? -1,pair.1)},"single selects",single,"double pastes clicked card exactly once",double)
+                        print("narrow",narrow,"list",list,"visible",panel.isVisible,"results",actions.map{ pair in (model.items.firstIndex(where:{c in c.id==pair.0}) ?? -1,pair.1)},"single selects",single,"double click requests one paste for selected entry",double)
                         panel.orderOut(nil)
                         if !list {
                             guard single && double else{exit(1)}
-                            self.testHistoryClicks(receiver,editor,field,list:true)
+                            self.testHistoryClicks(receiver,editor,field,windowBeforePanel,list:true)
                             return
                         }
                         if !narrow {
                             guard single && double else{exit(1)}
-                            self.testHistoryClicks(receiver,editor,field,list:true,narrow:true)
+                            self.testHistoryClicks(receiver,editor,field,windowBeforePanel,list:true,narrow:true)
                             return
                         }
+                        guard let backup=windowBeforePanel else{print("no test window");exit(1)}
                         let other=NSWindow(contentRect:NSRect(x:580,y:450,width:350,height:100),styleMask:[.titled],backing:.buffered,defer:false)
                         let second=NSTextView(frame:other.contentView!.bounds)
                         second.string="保持原样"
@@ -421,11 +422,11 @@ extension Manager {
                         other.makeKeyAndOrderFront(nil)
                         other.makeFirstResponder(second)
                         DispatchQueue.main.asyncAfter(deadline:.now()+0.2){
-                            guard let field,double,!field.matches() else{print("wrong field not rejected");exit(1)}
+                            guard let field,double,!field.matches(),!backup.matches() else{print("wrong field not rejected");exit(1)}
                             print("PASS second window rejected")
                             field.restore()
                             DispatchQueue.main.asyncAfter(deadline:.now()+0.35){
-                                guard field.matches() else{print("restore failed");exit(1)}
+                                guard field.matches(),backup.matches() else{print("restore failed",field.matches(),backup.matches(),backup.number as Any,PasteWindow.capture(getpid())?.number as Any);exit(1)}
                                 let result=Insertion.insert(model.items[2].text,field:field.field)
                                 let success=editor.string=="前#187C72后" && second.string=="保持原样"
                                 print("restored original window, insert result",result,"cursor and second field safe",success)

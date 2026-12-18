@@ -137,6 +137,7 @@ final class HistoryStore:ObservableObject {
     var monitor:Any?
     var target:NSRunningApplication?
     var anchor:InputAnchor?
+    var pasteWindow:PasteWindow?
     func start(){
         if let data=prefs.data(forKey:"HistoryPlace"),let value=try? JSONDecoder().decode(PanelPlace.self,from:data){place=value}
         if let data=prefs.data(forKey:"HistorySize"),let size=try? JSONDecoder().decode(CGSize.self,from:data),size.width>=320,size.height>=328 {savedSize=size}

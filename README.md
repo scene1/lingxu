@@ -4,7 +4,13 @@
 
 ## 快速开始
 
-需要 Apple 芯片 Mac、macOS 14 或更高版本，以及含 Swift 编译器和 macOS SDK 的 Xcode 或 Command Line Tools。当前版本 3.6 在 macOS 26.1 上验证。
+[下载灵序 3.7.3 安装包](https://github.com/scene1/lingxu/releases/download/v3.7.3/Lingxu-3.7.3-arm64.dmg) · [更新说明与校验文件](https://github.com/scene1/lingxu/releases/tag/v3.7.3)
+
+适用于 Apple 芯片 Mac，最低 macOS 14。打开 DMG，把「灵序」拖入「应用程序」。公开安装包使用临时签名，未经 Apple 公证，首次启动可能被系统拦截。已有固定签名本机版的用户建议沿用原签名更新，以免需要重新授权。
+
+## 从源码构建
+
+需要包含 Swift 编译器和 macOS SDK 的 Xcode 或 Command Line Tools。3.7.3 在 macOS 26.1 上验证。
 
 ```bash
 git clone https://github.com/scene1/lingxu.git
@@ -14,6 +20,8 @@ open 灵序.app
 ```
 
 构建脚本会在仓库根目录生成临时签名的应用，并运行基础测试。日常使用可先退出旧版本，将新应用放进「应用程序」。同一时间只运行一个版本。构建产物未经 Apple 公证，换版本后可能要重新授权。
+
+本机已有代码签名证书时，可以将其 40 位 SHA-1 指纹写入仓库根目录的 `.local-signing-id`，或通过环境变量 `LINGXU_SIGN_IDENTITY` 指定。后续构建沿用同一身份，签名失败时会停止。不要提交私钥或本机签名配置。
 
 | 功能 | 怎么用 |
 | --- | --- |

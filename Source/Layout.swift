@@ -6,7 +6,10 @@ enum Zone:Int,CaseIterable {
     var symbol:String {["eye","rectangle.compress.vertical","eye.slash"][rawValue]}
 }
 extension Entry {
-    var display:String {owner?.localizedName ?? (name.isEmpty ? "菜单栏项目" : name)}
+    var display:String {
+        if owner?.bundleIdentifier=="com.apple.controlcenter",!name.isEmpty {return String(name.prefix(36))}
+        return owner?.localizedName ?? (name.isEmpty ? "菜单栏项目" : name)
+    }
 }
 
 extension Manager {
@@ -169,7 +172,7 @@ struct PanelSettings:View {
                 Spacer()
                 Button("展开全部"){m.reveal();m.refreshLayout()}.padding(.bottom,7)
                 Button("退出灵序"){m.quit()}.buttonStyle(.plain).foregroundStyle(.secondary)
-                Text("版本 3.6").foregroundStyle(.tertiary).font(.caption)
+                Text("版本 3.7.3").foregroundStyle(.tertiary).font(.caption)
             }.padding(17).frame(width:162).background(.thinMaterial)
             Divider()
             VStack(alignment:.leading,spacing:14){
@@ -269,17 +272,25 @@ struct PanelSettings:View {
             }
         }.padding(13).background(.background,in:RoundedRectangle(cornerRadius:12))
     }
+    @State private var axAllowed=AXIsProcessTrusted()
+    @State private var screenAllowed=CGPreflightScreenCaptureAccess()
+    private func readPermissions(){
+        axAllowed=AXIsProcessTrusted()
+        screenAllowed=CGPreflightScreenCaptureAccess()
+    }
     var permissions:some View {
         VStack(alignment:.leading,spacing:18) {
             Text("系统权限").font(.title2.bold())
             Text("屏幕录制用于截图和常驻副本，彩色应用图标无需录屏，辅助功能用于识别应用、点击和移动图标。").foregroundStyle(.secondary)
-            Button("屏幕录制 · "+(CGPreflightScreenCaptureAccess() ? "已允许":"前往允许")){
+            Button("屏幕录制 · "+(screenAllowed ? "已允许":"前往允许")){
                 if !CGRequestScreenCaptureAccess(){NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)}
             }
-            Button("辅助功能 · "+(AXIsProcessTrusted() ? "已允许":"前往允许")){
+            Button("辅助功能 · "+(axAllowed ? "已允许":"前往允许")){
                 _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)
             }
-            Button("重新检查"){m.refreshLayout();m.page=0}
+            Button("重新检查"){readPermissions()}
         }
+        .onAppear{readPermissions()}
+        .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in readPermissions()}
     }
 }

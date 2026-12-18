@@ -44,7 +44,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
     let quick = NSPopover()
     var dragMonitor:Any?
     var currentScope = DrawerScope.all
-    var drawer = NSPopover()
+    let drawer = IconDrawer()
     var control: NSStatusItem!
     var divider: NSStatusItem!
     var deep: NSStatusItem?
@@ -81,6 +81,11 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
         InstallEventHandler(GetApplicationEventTarget(),{_,event,_ in
             var hot = EventHotKeyID()
             guard let event,GetEventParameter(event,EventParamName(kEventParamDirectObject),EventParamType(typeEventHotKeyID),nil,MemoryLayout<EventHotKeyID>.size,nil,&hot) == noErr else {return OSStatus(eventNotHandledErr)}
+            if hot.signature == 0x4C584350 {
+                let id=hot.id
+                DispatchQueue.main.async {manager.clips.panel?.shortcut(id)}
+                return noErr
+            }
             guard hot.signature == 0x534c414e,let choice = KeyAction(rawValue:Int(hot.id)) else {return OSStatus(eventNotHandledErr)}
             DispatchQueue.main.async {manager.keys.handle(choice)}
             return noErr
@@ -236,6 +241,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
             menu.addItem(.separator())
             add("图标布局…",#selector(openPins))
             add("查看全部图标"+keys.suffix(.drawer),#selector(listHidden))
+            add("用独立浮窗查看图标",#selector(openGrid))
             add((mode == .folded ? "展开图标":"折叠图标")+keys.suffix(.bar),#selector(toggle))
 
             add(holding ? "恢复自动折叠":"暂停自动折叠",#selector(pause))
@@ -247,7 +253,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
         else if e?.modifierFlags.contains(.shift) == true {openQuick()}
         else if sender === divider.button {showDrawer(.folded)}
         else if sender === control.button {
-            let x = e.map{sender.convert($0.locationInWindow,from:nil).x} ?? 0
+            let x = sender.convert(sender.window?.convertPoint(fromScreen:NSEvent.mouseLocation) ?? .zero,from:nil).x
             pressMain(x,width:sender.bounds.width)
         }
         else {toggle()}
@@ -333,6 +339,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
             try! rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:CommandLine.arguments.last!))
             let buttonWidth = self.control.button!.bounds.width
             self.pressMain(12,width:buttonWidth)
+            precondition(!self.drawer.isShown && self.mode == .folded)
             DispatchQueue.main.asyncAfter(deadline:.now()+0.65){
                 print("folded",self.mode,pos(self.control),pos(self.divider),pos(probe),self.divider.length)
                 print("hidden count",self.entries().count)
@@ -344,7 +351,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
                 precondition(self.drawer.isShown && self.currentScope == .folded)
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.45){
                     self.pressMain(buttonWidth-8,width:buttonWidth)
-                    precondition(self.drawer.isShown && self.currentScope == .all)
+                    precondition(self.drawer.isShown && self.currentScope == .all && self.mode == .folded)
                     print("PASS divider folded, triangle all")
                     print("popover",self.drawer.isShown,self.drawer.contentSize,self.drawer.contentViewController!.view.frame.size)
                     print("pinned",pos(self.badges.values.first!))
@@ -387,7 +394,13 @@ if CommandLine.arguments.contains("--test"){
     sample.sourceID = "local.example"
     sample.rawTitle = "meter"
     precondition(sample.key == "local.example|meter" && sample.quitTarget == nil)
-    if CommandLine.arguments.contains("--events") { for right in [true,false] {
+    if CommandLine.arguments.contains("--events") {
+        let paste=Insertion.pasteShortcut()
+        precondition(paste.map{$0.getIntegerValueField(.keyboardEventKeycode)} == [55,9,9,55])
+        precondition(paste.map{$0.flags.contains(.maskCommand)} == [true,true,true,false])
+        precondition(paste[1].type == .keyDown && paste[2].type == .keyUp)
+        print("PASS paste event sequence")
+        for right in [true,false] {
         let pair = mousePair(test,right:right)
         precondition(pair.count == 2 && pair[0].type == (right ? .rightMouseDown:.leftMouseDown))
         precondition(pair[1].type == (right ? .rightMouseUp:.leftMouseUp))
