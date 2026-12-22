@@ -172,7 +172,7 @@ struct PanelSettings:View {
                 Spacer()
                 Button("展开全部"){m.reveal();m.refreshLayout()}.padding(.bottom,7)
                 Button("退出灵序"){m.quit()}.buttonStyle(.plain).foregroundStyle(.secondary)
-                Text("版本 3.7.3").foregroundStyle(.tertiary).font(.caption)
+                UpdateControl()
             }.padding(17).frame(width:162).background(.thinMaterial)
             Divider()
             VStack(alignment:.leading,spacing:14){

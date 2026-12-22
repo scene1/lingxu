@@ -7,7 +7,7 @@ enum DrawerScope:String,CaseIterable {
 
 struct Entry: Identifiable {
     let id:CGWindowID
-    let rect:CGRect
+    var rect:CGRect
     var name:String
     var icon:NSImage?
     var element:AXUIElement?

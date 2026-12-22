@@ -124,13 +124,13 @@ final class HistoryStore:ObservableObject {
     func height(_ available:CGFloat)->CGFloat {listMode ? min(494,max(328,available-44)):328}
     @Published var items=[DeskClip]()
     @Published var message=""
-    @Published var recording=false {didSet{if started{prefs.set(recording,forKey:"NativeHistory");stamp=NSPasteboard.general.changeCount}}}
+    @Published var recording=false {didSet{if started{prefs.set(recording,forKey:"NativeHistory");syncPolling()}}}
     @Published var days=30 {didSet{if started{prefs.set(days,forKey:"HistoryDays");prune()}}}
     @Published var ignored=[String]() {didSet{if started{prefs.set(ignored,forKey:"HistoryIgnored")}}}
     private var started=false
     var stamp=0
     private var key:SymmetricKey?
-    private var blocked=false
+    private(set) var blocked=false
     private let queue=DispatchQueue(label:"local.shilan.vault",qos:.utility)
     private var file:URL {FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("ShiLan/History-v1.sealed")}
     var panel:HistoryPanel?
@@ -157,9 +157,17 @@ final class HistoryStore:ObservableObject {
                 prune()
             }catch{blocked=true;message="历史库无法解锁，本次只在内存中记录，原文件已保留。"}
         }
+        syncPolling()
+        Timer.scheduledTimer(withTimeInterval:1800,repeats:true){[weak self] _ in self?.prune()}.tolerance=60
+    }
+    private var pollTimer:Timer?
+    private func syncPolling(){
+        pollTimer?.invalidate()
+        pollTimer=nil
+        guard recording else{return}
         stamp=NSPasteboard.general.changeCount
-        Timer.scheduledTimer(withTimeInterval:0.45,repeats:true){[weak self] _ in self?.poll()}
-        Timer.scheduledTimer(withTimeInterval:1800,repeats:true){[weak self] _ in self?.prune()}
+        pollTimer=Timer.scheduledTimer(withTimeInterval:0.45,repeats:true){[weak self] _ in self?.poll()}
+        pollTimer?.tolerance=0.045
     }
     func poll(){
         let p=NSPasteboard.general

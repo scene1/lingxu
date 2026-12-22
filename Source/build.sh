@@ -12,7 +12,7 @@ if [[ -f "$maps/bridging.modulemap" && -f "$maps/module.modulemap" ]]; then
 fi
 obj=$(mktemp -d)
 clang -x objective-c -fobjc-arc -mmacosx-version-min=14.0 -Wno-deprecated-declarations -c MenuImage.c -o "$obj/menu.o"
-swiftc "${args[@]}" -swift-version 5 -target arm64-apple-macosx14.0 -module-cache-path "${TMPDIR:-/tmp}/shitie-cache" -import-objc-header MenuImage.h main.swift Drawer.swift Actions.swift Pins.swift Layout.swift Capture.swift Tools.swift Hotkeys.swift Snip.swift Switches.swift FinderControl.swift History.swift HistoryView.swift Placement.swift Insertion.swift "$obj/menu.o" -o "$app/Contents/MacOS/ShiLan"
+swiftc "${args[@]}" -swift-version 5 -target arm64-apple-macosx14.0 -module-cache-path "${TMPDIR:-/tmp}/shitie-cache" -import-objc-header MenuImage.h main.swift Drawer.swift Actions.swift Pins.swift Layout.swift Capture.swift Tools.swift Hotkeys.swift Snip.swift Switches.swift FinderControl.swift History.swift HistoryView.swift Placement.swift Insertion.swift Essentials.swift "$obj/menu.o" -o "$app/Contents/MacOS/ShiLan"
 mkdir -p "$app/Contents/Resources"
 # Local installs can pin one certificate. Never downgrade a pinned build to ad hoc.
 identity="${LINGXU_SIGN_IDENTITY:-}"

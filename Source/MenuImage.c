@@ -1,4 +1,12 @@
 #include "MenuImage.h"
+CFArrayRef describePins(const CGWindowID *numbers, size_t count) {
+    CFMutableArrayRef ids = CFArrayCreateMutable(NULL, count, NULL);
+    for (size_t i = 0; i < count; ++i)
+        CFArrayAppendValue(ids, (const void *)(uintptr_t)numbers[i]);
+    CFArrayRef result = CGWindowListCreateDescriptionFromArray(ids);
+    CFRelease(ids);
+    return result;
+}
 CGImageRef menuImage(CGWindowID id) {
     // CoreGraphics expects raw window IDs, not CFNumber objects.
     const void *value = (const void *)(uintptr_t)id;

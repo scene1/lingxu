@@ -24,7 +24,15 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
     @Published var notice = ""
     let keys = Hotkeys()
     @Published var style = prefs.integer(forKey:"style")
-    @Published var pins = prefs.dictionary(forKey:"PinnedApps") as? [String:String] ?? [:]
+    @Published var pins = prefs.dictionary(forKey:"PinnedApps") as? [String:String] ?? [:] {didSet{syncPinTimer()}}
+    private var pinMonitoring=false
+    private var pinTimer:Timer?
+    private func syncPinTimer(){
+        guard pinMonitoring,!pins.isEmpty else{pinTimer?.invalidate();pinTimer=nil;return}
+        guard pinTimer==nil else{return}
+        pinTimer=Timer.scheduledTimer(withTimeInterval:3,repeats:true){[weak self] _ in self?.updatePins()}
+        pinTimer?.tolerance=0.3
+    }
     var badges = [String:NSStatusItem]()
     var pinnedEntries = [String:Entry]()
     @Published var chosen:CGWindowID?
@@ -70,6 +78,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
         deep = make("Reserve","pause","双线左边仅在全部显示时可见",20)
     }
     func applicationDidFinishLaunching(_ n:Notification) {
+        if CommandLine.arguments.contains("--read-test"){testEssentials();exit(0)}
         if CommandLine.arguments.contains("--snip-test"){checkSnip();return}
         control = make("Switch","chevron.left","灵序",48)
         control.button?.title = "  ▾"
@@ -101,7 +110,19 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
             panel.orderFrontRegardless()
             panel.setFrameOrigin(NSPoint(x:-4800,y:100))
             DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
-                let cg = menuImage(CGWindowID(panel.windowNumber))
+                let id=CGWindowID(panel.windowNumber)
+                let result=describePins([id],1) as? [[String:Any]]
+                precondition(result?.count==1 && result?.first?["kCGWindowNumber"] as? UInt32 == id)
+                print("PASS targeted window lookup")
+                func elapsed(_ run:()->Void) -> Double {
+                    let start=ProcessInfo.processInfo.systemUptime
+                    for _ in 0..<20 {autoreleasepool{run()}}
+                    return (ProcessInfo.processInfo.systemUptime-start)*50
+                }
+                let full=elapsed{_ = CGWindowListCopyWindowInfo(.optionAll,kCGNullWindowID) as? [[String:Any]]}
+                let one=elapsed{_ = describePins([id],1) as? [[String:Any]]}
+                print("window lookup ms, full vs targeted",full,one)
+                let cg = menuImage(id)
                 print("test window",panel.frame,"valid",cg.map(hasContent) ?? false)
                 exit(cg.map(hasContent) == true ? 0 : 1)
             }
@@ -117,6 +138,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
         if smoke {testUI();return}
         tools.start()
         clips.start()
+        Updates.shared.start()
         if CommandLine.arguments.contains("--enable-history") {
             clips.recording = true
             if keys.chosen[.history] == nil {keys.change(.history,KeyCombo(kVK_Space,optionKey))}
@@ -151,7 +173,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
             }
             return
         }
-        Timer.scheduledTimer(withTimeInterval:3,repeats:true){ [weak self] _ in self?.updatePins() }
+        pinMonitoring=true;syncPinTimer()
         if !prefs.bool(forKey:"ready") {settings()}
         else { DispatchQueue.main.asyncAfter(deadline:.now()+0.7){if self.window?.isVisible != true {self.apply(.folded)}} }
     }
@@ -227,6 +249,7 @@ final class Manager: NSObject, ObservableObject, NSApplicationDelegate, NSWindow
             add("效率工具…",#selector(openTools))
             add("全局快捷键…",#selector(openKeys))
             add("框选与标注"+keys.suffix(.snip),#selector(snip))
+            add("屏幕取色…",#selector(pickColor))
             add("剪贴板历史"+keys.suffix(.history),#selector(openHistory))
             add("剪贴板设置…",#selector(clipSettings))
             add("剪贴板贴图"+keys.suffix(.paste),#selector(pasteImage))

@@ -6,7 +6,7 @@ final class FreezePanel:NSPanel {
     override var canBecomeKey:Bool {true}
     override func cancelOperation(_ sender:Any?) {(contentView as? SnipView)?.finish(.cancel)}
 }
-enum ResultKind {case cancel,copy,pin,save,color}
+enum ResultKind {case cancel,copy,pin,save,color,ocr,qr}
 enum Instrument:Int,CaseIterable {
     case move,box,ellipse,arrow,pen,text,blocks
     var icon:String {["arrow.up.and.down.and.arrow.left.and.right","rectangle","oval","arrow.up.right","pencil","textformat","square.grid.3x3.fill"][rawValue]}
@@ -75,7 +75,7 @@ final class SnipView:NSView,NSTextFieldDelegate,CALayerDelegate {
     let ink = CALayer()
     let bar=NSView()
     let badge=NSTextField(labelWithString:"")
-    let hint=NSTextField(labelWithString:"拖动框选   ·   单击选窗口   ·   C 取色   ·   Esc 取消")
+    let hint=NSTextField(labelWithString:"拖动框选   ·   单击选窗口   ·   C 复制 HEX   ·   ⇧C 复制 RGB   ·   O 识字   ·   Q 二维码   ·   Esc 取消")
     let lens=Lens()
     let accent=NSColor(srgbRed:0.03,green:0.81,blue:0.67,alpha:1)
     var complete:((ResultKind,CGImage?,CGRect,String)->Void)?
@@ -142,6 +142,7 @@ final class SnipView:NSView,NSTextFieldDelegate,CALayerDelegate {
         button(10,"切换颜色","circle.fill");button(11,"切换粗细","lineweight")
         button(12,"撤销 ⌘Z","arrow.uturn.backward");button(13,"重做 ⇧⌘Z","arrow.uturn.forward")
         x+=6
+        button(18,"识别文字 O","text.viewfinder");button(19,"识别二维码 Q","qrcode.viewfinder")
         button(14,"置顶贴图 ⌘T","pin");button(15,"保存 PNG ⌘S","square.and.arrow.down")
         button(16,"取消 Esc","xmark");button(17,"复制并结束 ↩","checkmark")
         bar.frame.size=CGSize(width:x+5,height:40)
@@ -384,6 +385,8 @@ final class SnipView:NSView,NSTextFieldDelegate,CALayerDelegate {
         case 15:finish(.save)
         case 16:finish(.cancel)
         case 17:finish(.copy)
+        case 18:finish(.ocr)
+        case 19:finish(.qr)
         default:break
         }
         refresh()
@@ -405,7 +408,12 @@ final class SnipView:NSView,NSTextFieldDelegate,CALayerDelegate {
         switch e.keyCode {
         case 53:finish(.cancel)
         case 36,76:finish(.copy)
-        case 8:updateLens(point);finish(.color)
+        case 8:
+            updateLens(point)
+            if e.modifierFlags.contains(.shift){lens.hex=ColorText.rgb(lens.hex)}
+            finish(.color)
+        case 31:finish(.ocr)
+        case 12:finish(.qr)
         case 49:
             if hasSelection {hideBar.toggle();refresh()}
             else {selected=hover.isEmpty ? bounds:hover;lens.isHidden=true;refresh()}
@@ -515,6 +523,7 @@ extension ToolBox {
                 pin(picture,at:fullScreen ? nil:rect.offsetBy(dx:origin.x,dy:origin.y))
             case .copy:
                 NSPasteboard.general.clearContents();NSPasteboard.general.writeObjects([picture])
+            case .ocr,.qr:ReadImage.start(image,qr:action == .qr)
             case .save:
                 NSApp.activate(ignoringOtherApps:true)
                 Photo(picture).save()

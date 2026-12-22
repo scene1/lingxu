@@ -2,6 +2,22 @@ import CryptoKit
 import SwiftUI
 import Carbon
 
+// Track the actual visible row and embedded controls without hard-coded hit regions.
+private struct HistoryHit: NSViewRepresentable {
+    final class Marker:NSView {
+        var id:UUID?
+        var action:((Bool)->Void)?
+        override func hitTest(_ point:NSPoint)->NSView? {nil}
+    }
+    var id:UUID? = nil
+    var action:((Bool)->Void)? = nil
+    func makeNSView(context:Context)->Marker {Marker()}
+    func updateNSView(_ view:Marker,context:Context) {
+        view.id=id
+        view.action=action
+    }
+}
+
 final class HistoryPanel:NSPanel {
     // Keep keyboard focus in the target until the user enters search.
     private var passive=false
@@ -50,6 +66,40 @@ final class HistoryPanel:NSPanel {
     weak var grip:GripView?
     weak var sizeStore:HistoryStore?
     var resize:EdgeDrag?
+    private var pressed:(UUID,CGPoint,Bool)?
+    private var selectedByClick:UUID?
+    private func entryAt(_ point:CGPoint) -> HistoryHit.Marker? {
+        var hit:HistoryHit.Marker?
+        func visit(_ view:NSView) -> Bool {
+            guard !view.isHidden else{return false}
+            if let marker=view as? HistoryHit.Marker {
+                guard marker.bounds.intersection(marker.visibleRect).contains(marker.convert(point,from:nil)) else{return false}
+                if marker.id==nil {return true} // leave embedded buttons to SwiftUI
+                hit=marker
+            }
+            return view.subviews.contains(where:visit)
+        }
+        guard let root=contentView,!visit(root) else{return nil}
+        return hit
+    }
+    func checkHistoryButtons() {
+        precondition(smoke)
+        var count=0
+        func check(_ view:NSView){
+            if let m=view as? HistoryHit.Marker,m.id==nil {
+                let r=m.bounds.intersection(m.visibleRect)
+                if !r.isEmpty {
+                    let p=m.convert(CGPoint(x:r.midX,y:r.midY),to:nil)
+                    precondition(entryAt(p)==nil)
+                    count+=1
+                }
+            }
+            view.subviews.forEach(check)
+        }
+        check(contentView!)
+        precondition(count>=5)
+        print("PASS embedded buttons excluded",count)
+    }
     override func sendEvent(_ event:NSEvent){
         if let store=sizeStore ?? grip?.store {
             switch event.type {
@@ -90,9 +140,37 @@ final class HistoryPanel:NSPanel {
             default:break
             }
         }
+        switch event.type {
+        case .leftMouseDown:
+            let point=event.locationInWindow
+            pressed=nil
+            guard !event.modifierFlags.contains(.control),let id=entryAt(point)?.id else {
+                selectedByClick=nil
+                super.sendEvent(event)
+                return
+            }
+            pressed=(id,point,event.clickCount==2 && selectedByClick==id)
+            selectedByClick=nil
+            return
+        case .leftMouseDragged where pressed != nil:
+            return
+        case .leftMouseUp:
+            let point=event.locationInWindow
+            if let (id,start,paste)=pressed {
+                pressed=nil
+                if hypot(start.x-point.x,start.y-point.y)<=6,let marker=entryAt(point),marker.id==id {
+                    selectedByClick=paste ? nil:id
+                    marker.action?(paste)
+                }
+                return
+            }
+        case .rightMouseDown,.scrollWheel,.keyDown:selectedByClick=nil
+        default:break
+        }
         super.sendEvent(event)
     }
     override func orderOut(_ sender:Any?) {
+        pressed=nil;selectedByClick=nil
         stopPassive()
         onShortcut=nil
         super.orderOut(sender)
@@ -414,8 +492,8 @@ struct HistoryView:View {
                     Text(c.date,style:.time).fixedSize()
                 }.font(.caption).foregroundStyle(.secondary)
             }.frame(maxWidth:.infinity,alignment:.leading)
-            if let data=c.png {Button{if let img=NSImage(data:data){store.panel?.orderOut(nil);manager.tools.pin(img)}}label:{Image(systemName:"pin")}.buttonStyle(.plain)}
-            Button{store.star(c)}label:{Image(systemName:c.favorite ? "star.fill":"star").foregroundStyle(c.favorite ? Color.orange:.secondary)}.buttonStyle(.plain)
+            if let data=c.png {Button{if let img=NSImage(data:data){store.panel?.orderOut(nil);manager.tools.pin(img)}}label:{Image(systemName:"pin")}.buttonStyle(.plain).background(HistoryHit().padding(-4))}
+            Button{store.star(c)}label:{Image(systemName:c.favorite ? "star.fill":"star").foregroundStyle(c.favorite ? Color.orange:.secondary)}.buttonStyle(.plain).background(HistoryHit().padding(-4))
         }.padding(.horizontal,9).frame(height:54)
         .background(active ? Color.teal.opacity(0.13):Color.primary.opacity(0.03),in:RoundedRectangle(cornerRadius:10))
         .overlay(RoundedRectangle(cornerRadius:10).stroke(active ? Color.teal:Color.clear))
@@ -435,12 +513,12 @@ struct HistoryView:View {
             HStack{
                 Label(c.kind.rawValue,systemImage:c.kind.icon).bold()
                 Spacer()
-                Button{store.star(c)}label:{Image(systemName:c.favorite ? "star.fill":"star")}.buttonStyle(.plain)
+                Button{store.star(c)}label:{Image(systemName:c.favorite ? "star.fill":"star")}.buttonStyle(.plain).background(HistoryHit().padding(-4))
             }.padding(10).foregroundStyle(.white).background(c.kind.tint.gradient)
             content(c,large:false).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading).padding(.horizontal,12)
             HStack{
                 Text(c.source).lineLimit(1);Spacer()
-                if let data=c.png {Button("贴图"){if let img=NSImage(data:data){store.panel?.orderOut(nil);manager.tools.pin(img)}}}
+                if let data=c.png {Button("贴图"){if let img=NSImage(data:data){store.panel?.orderOut(nil);manager.tools.pin(img)}}.background(HistoryHit().padding(-4))}
                 Text(c.date,style:.time)
             }.font(.caption).foregroundStyle(.secondary).padding(9)
         }.frame(width:216,height:159).background(.background).clipShape(RoundedRectangle(cornerRadius:14))
@@ -457,10 +535,10 @@ struct HistoryView:View {
             }.frame(width:30,height:30).background(c.kind.tint.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius:7))
             Text(c.kind.rawValue).foregroundStyle(c.kind.tint).font(.callout.weight(.medium)).frame(width:34)
             Text(String(c.text.prefix(250)).components(separatedBy:.newlines).joined(separator:" ")).lineLimit(1).truncationMode(.tail).frame(maxWidth:.infinity,alignment:.leading)
-            if let png=c.png {Button("贴图"){if let img=NSImage(data:png){store.panel?.orderOut(nil);manager.tools.pin(img)}}.controlSize(.small)}
+            if let png=c.png {Button("贴图"){if let img=NSImage(data:png){store.panel?.orderOut(nil);manager.tools.pin(img)}}.controlSize(.small).background(HistoryHit().padding(-4))}
             Text(c.source).foregroundStyle(.secondary).lineLimit(1).frame(width:100,alignment:.trailing)
             Text(c.date,style:.time).foregroundStyle(.secondary).monospacedDigit().frame(width:78,alignment:.trailing)
-            Button{store.star(c)}label:{Image(systemName:c.favorite ? "star.fill":"star").foregroundStyle(c.favorite ? Color.orange:.secondary)}.buttonStyle(.plain)
+            Button{store.star(c)}label:{Image(systemName:c.favorite ? "star.fill":"star").foregroundStyle(c.favorite ? Color.orange:.secondary)}.buttonStyle(.plain).background(HistoryHit().padding(-4))
         }.padding(.horizontal,11).frame(height:44)
         .background(active ? Color.teal.opacity(0.14):Color.primary.opacity(0.025),in:RoundedRectangle(cornerRadius:9))
         .overlay(RoundedRectangle(cornerRadius:9).stroke(active ? Color.teal:Color.clear))
@@ -469,17 +547,29 @@ struct HistoryView:View {
         Group {
             if store.compact {narrowRow(c,active:active)} else if store.listMode {listRow(c,active:active)} else {card(c,active:active)}
         }.contentShape(Rectangle())
-        .gesture(TapGesture(count:2).exclusively(before:TapGesture(count:1)).onEnded{ gesture in
-            switch gesture {
-            case .first:
+        .background(HistoryHit(id:c.id){paste in
+            if paste {
                 if let testAction {testAction(c.id,true)} else {store.use(c,paste:true)}
-            case .second:
+            } else {
                 choice=c.id;typing=false;testAction?(c.id,false)
             }
         })
         .contextMenu{
             if store.target != nil {Button("粘贴到原应用"){store.use(c,paste:true)}}
             Button("仅复制"){store.use(c,paste:false)}
+            if let data=c.png {
+                Button("识别文字…"){if let image=NSImage(data:data){store.panel?.orderOut(nil);ReadImage.fromImage(image,qr:false)}}
+                Button("识别二维码…"){if let image=NSImage(data:data){store.panel?.orderOut(nil);ReadImage.fromImage(image,qr:true)}}
+            } else if c.urls.isEmpty {
+                Button("编辑并保存为话术…"){store.savePhrase(c.text)}
+                if store.target != nil {
+                    Button("合并换行后粘贴"){
+                        var clean=c
+                        clean.text=c.text.components(separatedBy:.newlines).map{$0.trimmingCharacters(in:.whitespaces)}.filter{!$0.isEmpty}.joined(separator:" ")
+                        store.use(clean,paste:true)
+                    }
+                }
+            }
             Button("预览"){choice=c.id;preview=true}
             Button(c.favorite ? "取消收藏":"收藏"){store.star(c)}
             Button("删除",role:.destructive){store.items.removeAll{$0.id==c.id};store.save()}
@@ -530,6 +620,7 @@ struct HistorySettings:View {
                 Text("仅在本机加密保存。最多 300 条、合计 64 MB，单条上限 10 MB。收藏不按天清除。").font(.caption).foregroundStyle(.secondary)
             }.panelStyle()
             HStack{
+                Button("新增话术…"){store.savePhrase()}
                 Button{plain()}label:{Label("转为纯文本",systemImage:"textformat")}
                 Button{manager.tools.clipboard()}label:{Label("图片贴图",systemImage:"pin")}
                 Spacer()

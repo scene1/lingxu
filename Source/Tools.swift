@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import IOKit.pwr_mgt
 
 final class ToolBox:NSObject,ObservableObject,NSWindowDelegate {
-    @Published var hover = prefs.bool(forKey:"hover") {didSet{prefs.set(hover,forKey:"hover")}}
+    @Published var hover = prefs.bool(forKey:"hover") {didSet{prefs.set(hover,forKey:"hover");syncHover()}}
     @Published var pinAfter = (prefs.object(forKey:"pinAfter") as? Bool) ?? true {didSet{prefs.set(pinAfter,forKey:"pinAfter")}}
     @Published var files:[URL] = []
     @Published var photos:[PinWindow] = []
@@ -21,8 +21,19 @@ final class ToolBox:NSObject,ObservableObject,NSWindowDelegate {
     var overSince:Date?
     var leftSince:Date?
     var fixed = false
-    func start(){
-        Timer.scheduledTimer(withTimeInterval:0.18,repeats:true){[weak self] _ in self?.track()}
+    private var hoverTimer:Timer?
+    func start(){syncHover()}
+    private func syncHover(){
+        guard hover || (top?.isVisible == true && !fixed) else {
+            hoverTimer?.invalidate();hoverTimer=nil;overSince=nil;leftSince=nil
+            return
+        }
+        guard hoverTimer==nil else{return}
+        hoverTimer=Timer.scheduledTimer(withTimeInterval:0.18,repeats:true){[weak self] _ in
+            self?.track()
+            if self?.hover==false {self?.syncHover()}
+        }
+        hoverTimer?.tolerance=0.025
     }
     func track(){
         guard hover || top?.isVisible == true else {return}
@@ -324,6 +335,8 @@ extension Manager {
     func testHistoryClicks(_ receiver:NSWindow,_ editor:NSTextView,_ field:InputAnchor?,_ windowBeforePanel:PasteWindow?,list:Bool=false,narrow:Bool=false){
         let model=HistoryStore()
         model.demo()
+        // Include an image row so both the star and the pin button are hit-tested.
+        model.items[0].png=NSImage(systemSymbolName:"star",accessibilityDescription:nil)?.tiffRepresentation
         model.listMode=list
         model.compact=narrow
         let testHeight:CGFloat=narrow ? 550:(list ? 494:328)
@@ -389,19 +402,28 @@ extension Manager {
             // Wait for SwiftUI to finish replacing the compact list before hit testing.
             DispatchQueue.main.asyncAfter(deadline:.now()+0.3){verifyClicks()}
         }
-        func verifyClicks(){
+        func verifyClicks(_ attempts:Int = 12){
+            // A nonactivating panel may still be waiting for the test window's focus.
+            guard panel.isKeyWindow else {
+                guard attempts>0 else {print("test panel failed to acquire focus");exit(1)}
+                NSApp.activate(ignoringOtherApps:true)
+                panel.makeKeyAndOrderFront(nil)
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.1){verifyClicks(attempts-1)}
+                return
+            }
             panel.contentView?.layoutSubtreeIfNeeded()
             print("key panel",panel.isKeyWindow, "active",NSApp.isActive)
+            panel.checkHistoryButtons()
             click(1,315)
             DispatchQueue.main.asyncAfter(deadline:.now()+NSEvent.doubleClickInterval+0.2){
                 let single=actions.count==1 && actions[0].0==model.items[1].id && !actions[0].1
                 if !single {print("single click mismatch",actions.count)}
                 actions.removeAll()
                 click(1,560)
-                DispatchQueue.main.asyncAfter(deadline:.now()+0.14){
+                DispatchQueue.main.asyncAfter(deadline:.now()+min(0.1,NSEvent.doubleClickInterval/2)){
                     click(2,560)
                     DispatchQueue.main.asyncAfter(deadline:.now()+NSEvent.doubleClickInterval+0.2){
-                        let double=actions.count==1 && actions[0].0==model.items[2].id && actions[0].1
+                        let double=actions.count==2 && actions.allSatisfy{$0.0==model.items[2].id} && !actions[0].1 && actions[1].1
                         print("narrow",narrow,"list",list,"visible",panel.isVisible,"results",actions.map{ pair in (model.items.firstIndex(where:{c in c.id==pair.0}) ?? -1,pair.1)},"single selects",single,"double click requests one paste for selected entry",double)
                         panel.orderOut(nil)
                         if !list {
@@ -422,7 +444,8 @@ extension Manager {
                         other.makeKeyAndOrderFront(nil)
                         other.makeFirstResponder(second)
                         DispatchQueue.main.asyncAfter(deadline:.now()+0.2){
-                            guard let field,double,!field.matches(),!backup.matches() else{print("wrong field not rejected");exit(1)}
+                            guard double else{print("narrow double-click failed");exit(1)}
+                            guard let field,!field.matches(),!backup.matches() else{print("wrong field not rejected");exit(1)}
                             print("PASS second window rejected")
                             field.restore()
                             DispatchQueue.main.asyncAfter(deadline:.now()+0.35){

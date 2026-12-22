@@ -8,6 +8,7 @@ if [[ ${1:-} == --gui ]]; then
   out=$(mktemp -d)
   echo "Test output $out"
   "$bin" --test --events
+  "$bin" --smoke --read-test
   "$bin" --smoke --tool-test "$out"
   "$bin" --smoke --snip-test "$out"
   "$bin" --smoke --own-test

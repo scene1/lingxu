@@ -4,13 +4,13 @@
 
 ## 快速开始
 
-[下载灵序 3.7.3 安装包](https://github.com/scene1/lingxu/releases/download/v3.7.3/Lingxu-3.7.3-arm64.dmg) · [更新说明与校验文件](https://github.com/scene1/lingxu/releases/tag/v3.7.3)
+[下载灵序 3.8.1 安装包](https://github.com/scene1/lingxu/releases/download/v3.8.1/Lingxu-3.8.1-arm64.zip) · [更新说明](https://github.com/scene1/lingxu/releases/tag/v3.8.1)
 
-适用于 Apple 芯片 Mac，最低 macOS 14。打开 DMG，把「灵序」拖入「应用程序」。公开安装包使用临时签名，未经 Apple 公证，首次启动可能被系统拦截。已有固定签名本机版的用户建议沿用原签名更新，以免需要重新授权。
+适用于 Apple 芯片 Mac，最低 macOS 14。解压 ZIP，将「灵序」移入「应用程序」。公开安装包使用临时签名，未经 Apple 公证，首次启动可能被系统拦截。已有固定签名本机版的用户建议沿用原签名更新，以免需要重新授权。
 
 ## 从源码构建
 
-需要包含 Swift 编译器和 macOS SDK 的 Xcode 或 Command Line Tools。3.7.3 在 macOS 26.1 上验证。
+需要包含 Swift 编译器和 macOS SDK 的 Xcode 或 Command Line Tools。3.8.1 在 macOS 26.1 上验证。
 
 ```bash
 git clone https://github.com/scene1/lingxu.git
@@ -31,6 +31,8 @@ open 灵序.app
 | 截图和贴图 | 默认 ⌥⌘A 框选并标注，⌥⌘P 从剪贴板贴图。快捷键可改。 |
 | 刘海面板 | ⌥⌘N 打开文件暂存和媒体控制。 |
 | 快捷开关 | 按住 ⇧ 点击主按钮，管理桌面、外观、屏幕、音频和蓝牙等设置。 |
+
+截图框选后按 O 识字、Q 识别二维码，C 复制 HEX，⇧C 复制 RGB。剪贴板支持常用话术和合并换行粘贴。设置侧栏底部可检查更新。
 
 ## 权限和隐私
 

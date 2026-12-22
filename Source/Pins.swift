@@ -51,16 +51,47 @@ extension Manager {
         pinnedEntries[key] = nil
         if let status = badges.removeValue(forKey:key) { NSStatusBar.system.removeStatusItem(status) }
     }
+    // Query only known windows. Rediscover on launch, replacement or identity change.
+    func hiddenPins() -> [Entry] {
+        let known = pins.keys.compactMap { pinnedEntries[$0] }
+        guard known.count == pins.count, !known.isEmpty,
+              let frame = control.button?.window?.frame, let top = NSScreen.screens.first?.frame.maxY else {return entries()}
+        let ids = known.map { $0.id }
+        guard let descriptions = describePins(ids,ids.count) as? [[String:Any]],
+              descriptions.count == ids.count else {return entries()}
+        let screens = NSScreen.screens.compactMap { screen -> CGRect? in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {return nil}
+            return CGDisplayBounds(number.uint32Value)
+        }
+        let row = CGRect(x:frame.minX,y:top-frame.maxY,width:frame.width,height:frame.height)
+        var hidden = [Entry]()
+        for var item in known {
+            guard let d = descriptions.first(where:{$0["kCGWindowNumber"] as? UInt32 == item.id}),
+                  d["kCGWindowOwnerPID"] as? Int32 == item.pid,
+                  d["kCGWindowLayer"] as? Int == 25,
+                  (d["kCGWindowName"] as? String ?? "") == item.rawTitle,
+                  let bounds = d["kCGWindowBounds"] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation:bounds) else {return entries()}
+            if Entry.hidden(rect,row:row,screens:screens) {
+                item.rect = rect
+                hidden.append(item)
+            }
+        }
+        return hidden
+    }
     func updatePins(){
         guard !pins.isEmpty,!scanning else {return}
-        let hidden = smoke ? Array(pinnedEntries.values) : entries()
-        let ids = Set(hidden.map(\.id))
-        for key in Array(badges.keys) where !ids.contains(pinnedEntries[key]?.id ?? 0) {
+        let hidden = smoke ? Array(pinnedEntries.values) : hiddenPins()
+        var matches = [String:Entry]()
+        for key in pins.keys {
+            guard let old=pinnedEntries[key] else{continue}
+            matches[key]=hidden.first{$0.id==old.id && $0.pid==old.pid && $0.rawTitle==old.rawTitle}
+        }
+        for key in Array(badges.keys) where matches[key]==nil {
             if let bar = badges.removeValue(forKey:key){ NSStatusBar.system.removeStatusItem(bar) }
         }
-        let known = Set(pinnedEntries.values.map(\.id))
-        let missing = pins.keys.contains{pinnedEntries[$0] == nil || !ids.contains(pinnedEntries[$0]!.id)}
-        if missing && !ids.subtracting(known).isEmpty && Date().timeIntervalSince(lastScan)>12 && AXIsProcessTrusted() {
+        let known = Set(matches.values.map(\.id))
+        if matches.count < pins.count && hidden.contains(where:{!known.contains($0.id)}) && Date().timeIntervalSince(lastScan)>12 && AXIsProcessTrusted() {
             lastScan = Date()
             scanning = true
             Task { @MainActor in
@@ -74,7 +105,7 @@ extension Manager {
             }
         }
         for key in pins.keys.sorted() {
-            guard var row = pinnedEntries[key], let current = hidden.first(where:{$0.id == row.id && $0.pid == row.pid && $0.rawTitle == row.rawTitle}) else {continue}
+            guard var row = pinnedEntries[key], let current = matches[key] else {continue}
             if !smoke,CGPreflightScreenCaptureAccess(),let image = menuImage(current.id),hasContent(image) {
                 row.icon = NSImage(cgImage:image,size:current.rect.size)
                 row.captured = true

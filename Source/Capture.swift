@@ -100,6 +100,25 @@ final class InkView:NSView {
     private var drawing = false
     private var undoStack = [Mark]()
     var editing:Bool {palette != nil}
+    private(set) var showsOutline=true {
+        didSet {needsDisplay=true}
+    }
+    // Window decoration only. Photo.render always draws the source and annotations.
+    private func drawOutline(){
+        guard showsOutline,min(bounds.width,bounds.height)>=6 else{return}
+        let scale=window?.backingScaleFactor ?? 1
+        let outer=(1.5*scale).rounded()/scale
+        let inner=1/scale
+        func stroke(_ color:NSColor,_ inset:CGFloat,_ width:CGFloat){
+            color.setStroke()
+            let d=inset+width/2
+            let line=NSBezierPath(rect:bounds.insetBy(dx:d,dy:d))
+            line.lineWidth=width
+            line.stroke()
+        }
+        stroke(NSColor(srgbRed:0.0,green:0.65,blue:0.68,alpha:1),0,outer)
+        stroke(.white.withAlphaComponent(0.92),outer,inner)
+    }
     init(_ image:NSImage,owner:ToolBox,size:CGSize){
         photo=Photo(image);box=owner
         super.init(frame:CGRect(origin:.zero,size:size))
@@ -112,6 +131,7 @@ final class InkView:NSView {
         NSColor.clear.setFill();dirtyRect.fill(using:.copy)
         photo.source.draw(in:bounds,from:.zero,operation:.sourceOver,fraction:1,respectFlipped:false,hints:[.interpolation:NSImageInterpolation.high.rawValue])
         photo.marks.forEach{$0.draw(in:bounds)}
+        drawOutline()
     }
     override func resetCursorRects(){
         addCursorRect(bounds,cursor:photo.brush == .move ? .openHand:.crosshair)
@@ -272,11 +292,13 @@ final class InkView:NSView {
             item.target=self;item.tag=tag
         }
         add(editing ? "收起工具栏　空格":"标注　空格",1)
+        add("识别文字…",11);add("识别二维码…",12)
         add("复制　⌘C",2);add("另存为…　⌘S",3)
         menu.addItem(.separator())
         add("原始大小与不透明度　中键",4)
         add("切换缩略图　⇧ 双击",5)
         add("切换透明度",9)
+        add(showsOutline ? "隐藏贴图边框":"显示贴图边框",10)
         menu.addItem(.separator())
         add("隐藏所有贴图"+manager.keys.suffix(.hide),6)
         add("关闭贴图　Esc / 双击",7)
@@ -293,6 +315,8 @@ final class InkView:NSView {
         case 6:box?.togglePhotos()
         case 7:dismiss(false)
         case 8:dismiss(true)
+        case 10:showsOutline.toggle()
+        case 11,12:ReadImage.fromImage(photo.render(),qr:sender.tag==12)
         case 9:panel?.alphaValue=(panel?.alphaValue ?? 1)<1 ? 1:0.55
         default:break
         }
@@ -308,7 +332,7 @@ extension ToolBox {
         let size=CGSize(width:image.size.width*factor,height:image.size.height*factor)
         let rect=place ?? CGRect(x:area.midX-size.width/2,y:area.midY-size.height/2,width:size.width,height:size.height)
         let w=PinWindow(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        w.isOpaque=false;w.backgroundColor = .clear;w.hasShadow=false
+        w.isOpaque=false;w.backgroundColor = .clear;w.hasShadow=true
         w.level = .floating;w.hidesOnDeactivate=false;w.isReleasedWhenClosed=false
         w.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
         let canvas=InkView(image,owner:self,size:size)
@@ -351,6 +375,22 @@ func testPinLifecycle(_ tools:ToolBox){
     let rect=w.frame
     precondition(!w.styleMask.contains(.titled) && w.contentRect(forFrameRect:rect)==rect)
     precondition(w.childWindows?.isEmpty != false && v.bounds.size==rect.size)
+    precondition(w.hasShadow && v.showsOutline)
+    func preview()->Data {
+        let bitmap=v.bitmapImageRepForCachingDisplay(in:v.bounds)!
+        v.cacheDisplay(in:v.bounds,to:bitmap)
+        return bitmap.representation(using:.png,properties:[:])!
+    }
+    let toggle=NSMenuItem()
+    toggle.tag=10
+    let outlined=preview()
+    let export=v.photo.render().tiffRepresentation!
+    v.menuAction(toggle)
+    precondition(!v.showsOutline && preview() != outlined && w.frame==rect)
+    precondition(export==v.photo.render().tiffRepresentation)
+    v.menuAction(toggle)
+    precondition(v.showsOutline && preview()==outlined)
+    print("PASS visible outline, toggle, shadow and unchanged image")
     func key(_ code:UInt16,_ mods:NSEvent.ModifierFlags = []){
         let e=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:mods,timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:w.windowNumber,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:code)!
         v.keyDown(with:e)
@@ -360,6 +400,10 @@ func testPinLifecycle(_ tools:ToolBox){
         v.mouseDown(with:e)
     }
     v.photo.marks.append(Mark(tool:.pen,color:.green,points:[.zero,CGPoint(x:1,y:1)]))
+    let marked=v.photo.render().tiffRepresentation!
+    v.menuAction(toggle)
+    precondition(marked==v.photo.render().tiffRepresentation)
+    v.menuAction(toggle)
     key(49);precondition(v.editing && w.childWindows?.count==1)
     key(53);precondition(!v.editing && w.isVisible)
     doubleClick(true);precondition(w.frame.width<rect.width)
